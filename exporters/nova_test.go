@@ -19,8 +19,11 @@ func (suite *NovaTestSuite) TestSecurityGroupsEndpointNotFound() {
 	httpmock.RegisterResponder("GET", suite.MakeURL("/compute/os-security-groups", ""), httpmock.NewStringResponder(http.StatusNotFound, ""))
 
 	exporter := (*suite.Exporter).(*NovaExporter)
-	err := ListComputeSecGroups(context.Background(), &exporter.BaseOpenStackExporter, make(chan prometheus.Metric, 1))
-	assert.NoError(suite.T(), err)
+	scrape := new(novaScrape)
+	suite.Require().NoError(exporter.fetchSecGroups(context.Background(), scrape))
+	ch := make(chan prometheus.Metric, 1)
+	suite.Require().NoError(exporter.emitSecGroups(context.Background(), scrape, ch))
+	suite.Empty(ch, "the count must be left out, not reported as zero")
 }
 
 func (suite *NovaTestSuite) TestSecurityGroupsUseMicroversion235() {
@@ -42,7 +45,9 @@ func (suite *NovaTestSuite) TestSecurityGroupsUseMicroversion235() {
 		})
 
 		ch := make(chan prometheus.Metric, 1)
-		suite.Require().NoError(ListComputeSecGroups(context.Background(), &exporter.BaseOpenStackExporter, ch))
+		scrape := new(novaScrape)
+		suite.Require().NoError(exporter.fetchSecGroups(context.Background(), scrape))
+		suite.Require().NoError(exporter.emitSecGroups(context.Background(), scrape, ch))
 		suite.Equal(tc.want, got)
 		suite.Equal(tc.client, exporter.ClientV2.Microversion, "shared client must keep its microversion")
 		suite.Len(ch, 1)
@@ -544,7 +549,7 @@ openstack_nova_vcpus_used{aggregates="",availability_zone="",hostname="host1"} 0
 `
 
 func (suite *NovaTestSuite) TestNovaExporter() {
-	err := testutil.CollectAndCompare(*suite.Exporter, strings.NewReader(novaExpectedUp))
+	err := testutil.CollectAndCompare(*suite.Exporter, strings.NewReader(novaExpectedUp), metricNamesFrom(novaExpectedUp)...)
 	assert.NoError(suite.T(), err)
 }
 
