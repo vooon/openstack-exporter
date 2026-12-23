@@ -296,6 +296,10 @@ func TestRunResultHealthy(t *testing.T) {
 		{name: "only failures", result: RunResult{SourcesFailed: 1}, want: false},
 		{name: "only skipped", result: RunResult{SourcesSkipped: 1}, want: false},
 		{name: "failed and skipped", result: RunResult{SourcesFailed: 1, SourcesSkipped: 2, EmittersSkipped: 1}, want: false},
+		{name: "only an external source ok", result: RunResult{SourcesOK: 1, ExternalOK: 1, SourcesFailed: 2}, want: false},
+		{name: "external ok, own skipped", result: RunResult{SourcesOK: 1, ExternalOK: 1, SourcesSkipped: 1}, want: false},
+		{name: "external failed, own ok", result: RunResult{SourcesOK: 1, SourcesFailed: 1, ExternalFailed: 1, SourcesSkipped: 1}, want: true},
+		{name: "only external sources ran", result: RunResult{SourcesFailed: 1, ExternalFailed: 1}, want: true},
 	}
 
 	for _, test := range tests {
@@ -949,5 +953,67 @@ func TestRunExecutesOnlyChosenXorMember(t *testing.T) {
 	}
 	if got := []string{"a_mid", "b"}; !reflect.DeepEqual(fetched, got) {
 		t.Fatalf("fetched = %v, want %v", fetched, got)
+	}
+}
+
+// An External source runs and gates its dependents like any other, but a
+// success of it alone must not make the run healthy: that is the Cinder API
+// being down while the Keystone project list still answers.
+func TestScheduleRunExternalSourceNotCountedForHealth(t *testing.T) {
+	type scrapeState struct{}
+	apiDown := errors.New("service unavailable")
+	ok := func(context.Context, *scrapeState) error { return nil }
+	fail := func(context.Context, *scrapeState) error { return apiDown }
+	emit := func(context.Context, *scrapeState, chan<- prometheus.Metric) error { return nil }
+
+	tests := []struct {
+		name        string
+		projects    func(context.Context, *scrapeState) error
+		own         func(context.Context, *scrapeState) error
+		want        RunResult
+		wantHealthy bool
+	}{
+		{
+			name: "own API down", projects: ok, own: fail,
+			want: RunResult{SourcesOK: 1, ExternalOK: 1, SourcesFailed: 2, EmittersSkipped: 2},
+		},
+		{
+			name: "external API down", projects: fail, own: ok,
+			want:        RunResult{SourcesOK: 1, SourcesFailed: 1, ExternalFailed: 1, SourcesSkipped: 1, EmittersOK: 1, EmittersSkipped: 1},
+			wantHealthy: true,
+		},
+		{
+			name: "both up", projects: ok, own: ok,
+			want:        RunResult{SourcesOK: 3, ExternalOK: 1, EmittersOK: 2},
+			wantHealthy: true,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			graph := Graph[scrapeState]{
+				Sources: []Source[scrapeState]{
+					{Name: "volumes", Fetch: test.own},
+					{Name: "projects", External: true, Fetch: test.projects},
+					{Name: "limits", DependsOn: []string{"projects"}, Fetch: test.own},
+				},
+				Emitters: []Emitter[scrapeState]{
+					{Name: "volumes", Metrics: []string{"volumes"}, Sources: []string{"volumes"}, Emit: emit},
+					{Name: "limits", Metrics: []string{"limits"}, Sources: []string{"limits"}, Emit: emit},
+				},
+			}
+			schedule, err := graph.ComputeSchedule()
+			if err != nil {
+				t.Fatalf("ComputeSchedule() error = %v", err)
+			}
+
+			result := schedule.Run(context.Background(), &scrapeState{}, drain(t), RunHooks{})
+			if result != test.want {
+				t.Fatalf("Run() = %+v, want %+v", result, test.want)
+			}
+			if got := result.Healthy(); got != test.wantHealthy {
+				t.Fatalf("Healthy() = %v, want %v", got, test.wantHealthy)
+			}
+		})
 	}
 }

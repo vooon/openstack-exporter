@@ -204,7 +204,7 @@ func NewNeutronExporter(config *ExporterConfig, logger *slog.Logger) (*NeutronEx
 			{Name: "agents", Fetch: e.fetchAgents},
 			{Name: "net_ip_avail", Fetch: e.fetchNetIPAvail},
 			{Name: "subnet_pools", Fetch: e.fetchSubnetPools},
-			{Name: "projects", Fetch: e.fetchProjects},
+			{Name: "projects", External: true, Fetch: e.fetchProjects},
 			{Name: "quotas", DependsOn: []string{"projects"}, Fetch: e.fetchQuotas},
 		},
 		Emitters: []Emitter[neutronScrape]{
