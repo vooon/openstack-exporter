@@ -163,7 +163,7 @@ func NewNovaExporter(config *ExporterConfig, logger *slog.Logger) (*NovaExporter
 			{Name: "services", Fetch: e.fetchServices},
 			{Name: "hypervisors", Fetch: e.fetchHypervisors},
 			{Name: "aggregates", Fetch: e.fetchAggregates},
-			{Name: "projects", Fetch: e.fetchProjects},
+			{Name: "projects", External: true, Fetch: e.fetchProjects},
 			{Name: "limits", DependsOn: []string{"projects"}, Fetch: e.fetchLimits},
 			{Name: "quotas", DependsOn: []string{"projects"}, Fetch: e.fetchQuotas},
 			{Name: "usage", Fetch: e.fetchUsage},

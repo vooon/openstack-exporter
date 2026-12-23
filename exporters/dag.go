@@ -21,11 +21,17 @@ import (
 //
 // DependsOn names other sources, or XOR groups of sources, that must have
 // completed before Fetch runs. Requires and XorGroup are described on Graph.
+//
+// External marks a source that reads from another service's API, such as
+// the Keystone project list a quota source iterates over. It runs and blocks
+// its dependents like any other source, but its outcome says nothing about
+// the exporter's own service, so it does not count towards the "up" gauge.
 type Source[S any] struct {
 	Name      string
 	XorGroup  string
 	Requires  []Requirement
 	DependsOn []string
+	External  bool
 	Fetch     func(ctx context.Context, s *S) error
 }
 
@@ -667,25 +673,34 @@ type RunHooks struct {
 
 // RunResult summarises one Run. A node is skipped when a dependency failed
 // or was skipped, or when the context was cancelled before it started.
+//
+// The Sources counters cover every source. The External counters are the
+// part of them that belongs to sources marked External.
 type RunResult struct {
 	SourcesOK       int
 	SourcesFailed   int
 	SourcesSkipped  int
+	ExternalOK      int
+	ExternalFailed  int
+	ExternalSkipped int
 	EmittersOK      int
 	EmittersFailed  int
 	EmittersSkipped int
 }
 
 // Healthy reports whether the run is in a good state, which is what the
-// per-exporter "up" gauge reflects: at least one source fetched successfully,
-// or no source ran at all. The latter covers a schedule whose sources were
-// all pruned because every metric is disabled; nothing failed, so the
-// exporter is still up.
+// per-exporter "up" gauge reflects: at least one of the exporter's own
+// sources fetched successfully, or none of them ran at all. The latter
+// covers a schedule whose sources were all pruned because every metric is
+// disabled; nothing failed, so the exporter is still up.
+//
+// External sources are left out: a successful Keystone project list must
+// not keep the gauge of a service at 1 while its own API is down.
 func (r RunResult) Healthy() bool {
-	if r.SourcesOK > 0 {
+	if r.SourcesOK-r.ExternalOK > 0 {
 		return true
 	}
-	return r.SourcesFailed == 0 && r.SourcesSkipped == 0
+	return r.SourcesFailed-r.ExternalFailed == 0 && r.SourcesSkipped-r.ExternalSkipped == 0
 }
 
 type nodeStatus int
@@ -744,7 +759,8 @@ func (sched *Schedule[S]) Run(ctx context.Context, state *S, ch chan<- prometheu
 
 	for done := 0; done < n; done++ {
 		c := <-completed
-		result.record(sched.nodes[c.index].kind, c.status)
+		nd := sched.nodes[c.index]
+		result.record(nd.kind, c.status, nd.kind == nodeSource && sched.graph.Sources[nd.index].External)
 		for _, dependent := range sched.dependents[c.index] {
 			if c.status != statusOK {
 				blocked[dependent] = true
@@ -760,14 +776,21 @@ func (sched *Schedule[S]) Run(ctx context.Context, state *S, ch chan<- prometheu
 	return result
 }
 
-func (r *RunResult) record(kind nodeKind, status nodeStatus) {
+func (r *RunResult) record(kind nodeKind, status nodeStatus, external bool) {
+	ext := 0
+	if external {
+		ext = 1
+	}
 	switch {
 	case kind == nodeSource && status == statusOK:
 		r.SourcesOK++
+		r.ExternalOK += ext
 	case kind == nodeSource && status == statusFailed:
 		r.SourcesFailed++
+		r.ExternalFailed += ext
 	case kind == nodeSource:
 		r.SourcesSkipped++
+		r.ExternalSkipped += ext
 	case status == statusOK:
 		r.EmittersOK++
 	case status == statusFailed:
