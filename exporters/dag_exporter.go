@@ -167,8 +167,9 @@ func (exporter *BaseOpenStackExporter) logSchedule(sched interface {
 // CollectSchedule is the Collect implementation of a DAG exporter: it runs
 // the schedule against a fresh state, records the outcome in the scrape
 // counters and the optional duration histogram, and emits the up gauge.
-// up is 1 when at least one source fetched successfully, or when no source
-// ran because every metric of the exporter is disabled.
+// up is 1 when at least one source of the exporter's own service fetched
+// successfully, or when none ran because every metric of the exporter is
+// disabled. Sources marked External are not counted.
 func CollectSchedule[S any](base *BaseOpenStackExporter, sched *Schedule[S], state *S, ch chan<- prometheus.Metric) {
 	base.scrapesTotal.Inc()
 	result := sched.Run(context.Background(), state, ch, base.runHooks())

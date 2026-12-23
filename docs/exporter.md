@@ -154,6 +154,8 @@ logs the result at debug level.
   metrics, not zeros;
 * a panic in a fetch or emit function is turned into that node's error;
 * `up` is 1 when at least one source succeeded, or when no source ran because every metric of the exporter is disabled.
+  A source that reads another service's API is marked `External: true` and is not counted, so that, for example,
+  a working Keystone project list does not keep `openstack_cinder_up` at 1 while the Cinder API is down.
 
 ### Requirements and XOR groups
 
@@ -233,7 +235,7 @@ Every DAG exporter emits:
 
 Metric | Labels | Meaning
 -------|--------|--------
-`<prefix>_<name>_up` | | 1 when at least one source succeeded in the last scrape
+`<prefix>_<name>_up` | | 1 when at least one source of the exporter's own service succeeded in the last scrape
 `<prefix>_exporter_scrapes_total` | `service` | scrapes of this exporter
 `<prefix>_exporter_scrape_errors_total` | `service` | scrapes in which a source or emitter failed
 `<prefix>_exporter_source_fetch_duration_seconds` | `service`, `source` | histogram, only with `--collect-metric-time`

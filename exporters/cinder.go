@@ -114,7 +114,7 @@ func NewCinderExporter(config *ExporterConfig, logger *slog.Logger) (*CinderExpo
 			{Name: "backups", Fetch: e.fetchBackups},
 			{Name: "agents", Fetch: e.fetchAgents},
 			{Name: "pools", Fetch: e.fetchPools},
-			{Name: "projects", Fetch: e.fetchProjects},
+			{Name: "projects", External: true, Fetch: e.fetchProjects},
 			{Name: "limits", DependsOn: []string{"projects"}, Fetch: e.fetchLimits},
 		},
 		Emitters: []Emitter[cinderScrape]{
