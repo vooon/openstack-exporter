@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -60,6 +61,7 @@ var (
 	disableSlowMetrics       = kingpin.Flag("disable-slow-metrics", "Disable slow metrics for performance reasons").Default("false").Bool()
 	disableDeprecatedMetrics = kingpin.Flag("disable-deprecated-metrics", "Disable deprecated metrics").Default("false").Bool()
 	disableCinderAgentUUID   = kingpin.Flag("disable-cinder-agent-uuid", "Disable UUID generation for Cinder agents").Default("false").Bool()
+	enableIronicDriverInfo   = kingpin.Flag("enable-ironic-driver-info", "Expose Ironic deploy_kernel and deploy_ramdisk labels; values may contain sensitive information").Default("false").Bool()
 	cloud                    = kingpin.Arg("cloud", "name or id of the cloud to gather metrics from").String()
 	multiCloud               = kingpin.Flag("multi-cloud", "Toggle the multiple cloud scraping mode under /probe?cloud=").Default("false").Bool()
 	domainID                 = kingpin.Flag("domain-id", "Gather metrics only for the given Domain ID (defaults to all domains)").String()
@@ -77,9 +79,12 @@ func main() {
 	serviceStates := make(map[string]serviceState, len(exporters.SupportedExporters))
 
 	for _, service := range exporters.SupportedExporters {
-		serviceStates[service] = serviceAuto
+		serviceStates[service] = defaultServiceState(service)
 		disableFlagName := fmt.Sprintf("disable-service.%s", service)
 		disableFlagHelp := fmt.Sprintf("Disable the %s service exporter in strict mode", service)
+		if serviceStates[service] == serviceDisabled {
+			disableFlagHelp = fmt.Sprintf("Disable the %s service exporter (disabled unless --no-disable-service.%s is given)", service, service)
+		}
 		serviceName := service
 		disableValue := false
 		kingpin.Flag(disableFlagName, disableFlagHelp).Default("false").Action(func(*kingpin.ParseContext) error {
@@ -145,6 +150,7 @@ func main() {
 		DisableSlowMetrics:       *disableSlowMetrics,
 		DisableDeprecatedMetrics: *disableDeprecatedMetrics,
 		DisableCinderAgentUUID:   *disableCinderAgentUUID,
+		EnableIronicDriverInfo:   *enableIronicDriverInfo,
 		DomainID:                 *domainID,
 		TenantID:                 *tenantID,
 		NovaMetadataMapping:      novaMetadataMapping,
@@ -241,6 +247,16 @@ func resolveServiceConfig(params ResolveServiceConfigParams, logger *slog.Logger
 	}
 
 	return enabledServices, nil
+}
+
+// defaultServiceState returns the state of a service without an explicit flag.
+// Opt-in services start disabled rather than auto, because auto services are
+// enabled by autodetection, --multi-cloud and --disable-service-autodetect.
+func defaultServiceState(service string) serviceState {
+	if slices.Contains(exporters.OptInExporters, service) {
+		return serviceDisabled
+	}
+	return serviceAuto
 }
 
 func setAutoServicesState(serviceStates map[string]serviceState, state serviceState) {

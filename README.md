@@ -114,6 +114,8 @@ Flags:
                                  Disable deprecated metrics
       --[no-]disable-cinder-agent-uuid
                                  Disable UUID generation for Cinder agents
+      --[no-]enable-ironic-driver-info
+                                 Expose Ironic deploy_kernel and deploy_ramdisk labels (disabled by default)
       --[no-]multi-cloud         Toggle the multiple cloud scraping mode under /probe?cloud=
       --domain-id=DOMAIN-ID      Gather metrics only for the given Domain ID (defaults to all domains)
       --[no-]cache               Enable Cache mechanism globally
@@ -159,6 +161,9 @@ Flags:
                                  Disable the placement service exporter in strict mode
       --[no-]disable-service.sharev2
                                  Disable the sharev2 service exporter in strict mode
+      --[no-]disable-service.key-manager
+                                 Disable the key-manager service exporter (disabled unless
+                                 --no-disable-service.key-manager is given)
       --[no-]web.systemd-socket  Use systemd socket activation listeners instead of port listeners (Linux only).
       --web.listen-address=:9180 ...
                                  Addresses on which to expose metrics and web interface. Repeatable for multiple addresses.
@@ -187,6 +192,9 @@ Single-cloud service selection behavior:
 * `--no-disable-service.<service>` explicitly enables that exporter.
 * `--disable-service-autodetect` disables autodetection and treats remaining `AUTO` services as enabled (strict list mode from flags only).
 * In `--multi-cloud` mode, autodetection is not used; service flags define the configured set used by `/probe`.
+* The `key-manager` exporter is opt-in: it stays disabled in every mode, including with `--disable-service-autodetect` and `--multi-cloud`, unless `--no-disable-service.key-manager` is given. In `--multi-cloud` mode a request can also ask for it with `include_services`.
+
+The `key-manager` (Barbican) exporter only sees the project its credentials are scoped to, so its counts are for that project and not the whole cloud. It needs a project-scoped token that is allowed to list secrets, containers and orders (the `secrets:get`, `containers:get` and `orders:get` policies). It never reads secret payloads, so it doesn't need `secret:decrypt`. Barbican's default policies grant listing to the `member` role, which can also decrypt the project's non-private secrets, so a list-only credential needs a custom role and policy.
 
 ### Collector lifecycle
 
@@ -306,6 +314,21 @@ The following metrics are filtered for the domain ID provided (the others remain
 * `openstack_nova_limits_instances_max`
 * `openstack_nova_limits_instances_used`
 
+### Ironic driver information labels
+
+`deploy_kernel` and `deploy_ramdisk` are omitted from `openstack_ironic_node`
+by default because their values may contain sensitive deployment information.
+To expose these two `driver_info` fields, explicitly enable:
+
+```sh
+openstack-exporter --enable-ironic-driver-info [other options]
+```
+
+This changes the previous default. Operators whose queries or alerts use these
+labels must add the flag to retain them. Only these two fields are enabled;
+other `driver_info` fields are not exported. Treat their values as visible to
+anyone who can read the metrics endpoint or the stored Prometheus data.
+
 ### Cache mechanism
 
 Enabling the cache with `--cache` changes the exporter's metric collection and delivery:
@@ -408,6 +431,10 @@ openstack_cinder_volume_status | 1.4 | 1.5 | deprecated in favor of openstack_ci
 
 Name     | Sample Labels                                                                                                                                                                                                                                                                                                         | Sample Value | Description
 ---------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------|------------
+openstack_barbican_containers| region="RegionOne"|1.0 (float)| Number of secret containers in the exporter's project
+openstack_barbican_orders| status="ERROR"|1.0 (float)| Number of orders in the exporter's project, by status
+openstack_barbican_secrets| region="RegionOne"|2.0 (float)| Number of secrets in the exporter's project
+openstack_barbican_up| region="RegionOne"|1.0 (float)| Service status (1=up, 0=down)
 openstack_cinder_agent_state| adminState="enabled",disabledReason="",hostname="devstack@lvmdriver-1",service="cinder-volume",uuid="3649e0f6-de80-ab6e-4f1c-351042d2f7fe",zone="nova"                                                                                                                                                                      |1.0 or 0 (bool)| Agent state (1=up, 0=down)
 openstack_cinder_backup_gb| id="2ef47aee-8844-490c-804d-2a8efe561c65",incremental="false",name="test-volume-backup",snapshot_id="",status="available",tenant_id="bab7d5c60cd041a0a36f7c4b6e1dd978",volume_id="173f7b48-c4c1-4e70-9acc-086b39073506"|1.0 (float)| Backup size in GB
 openstack_cinder_backups| region="RegionOne"|4.0 (float)| Total number of backups
@@ -457,7 +484,7 @@ openstack_identity_projects| region="RegionOne"                                 
 openstack_identity_regions| region="RegionOne"                                                                                                                                                                                                                                                                                                    |1.0 (float)| Total number of regions
 openstack_identity_up| region="RegionOne"                                                                                                                                                                                                                                                                                                             |1.0 (float)| Service status (1=up, 0=down)
 openstack_identity_users| region="RegionOne"                                                                                                                                                                                                                                                                                                    |30.0 (float)| Total number of users
-openstack_ironic_node| id="c9f98cc9-25e9-424e-8a89-002989054ec2",name="r1-05",provision_state="available",power_state="power off",maintenance="true",maintenance_reason="Firmware upgrade",console_enabled="true",resource_class="baremetal",deploy_kernel="7ff5ef56-daaa-4256-9dd8-c3f1f9964ebc",deploy_ramdisk="e9c96d45-a4c8-4165-8753-9d8f32779e99",retired="true",retired_reason="No longer needed" |1 (float)| Ironic node information
+openstack_ironic_node| id="c9f98cc9-25e9-424e-8a89-002989054ec2",name="r1-05",provision_state="available",power_state="power off",maintenance="true",maintenance_reason="Firmware upgrade",console_enabled="true",resource_class="baremetal",retired="true",retired_reason="No longer needed" |1 (float)| Ironic node information
 openstack_ironic_node_provision_updated_at| id="c9f98cc9-25e9-424e-8a89-002989054ec2",name="r1-05",provision_state="available"                                                                                                                                                                                                                                            |1.562908443e+09 (float)| Unix timestamp of the last provision state update
 openstack_ironic_node_updated_at| id="c9f98cc9-25e9-424e-8a89-002989054ec2",name="r1-05",provision_state="available"                                                                                                                                                                                                                                                      |1.592845911e+09 (float)| Unix timestamp of the last node update
 openstack_ironic_up| region="RegionOne"                                                                                                                                                                                                                                                                                                              |1.0 (float)| Service status (1=up, 0=down)
@@ -645,6 +672,20 @@ Index | Status
 ## Example metrics
 
 ```text
+# HELP openstack_barbican_containers containers
+# TYPE openstack_barbican_containers gauge
+openstack_barbican_containers 1
+# HELP openstack_barbican_orders orders
+# TYPE openstack_barbican_orders gauge
+openstack_barbican_orders{status="ACTIVE"} 1
+openstack_barbican_orders{status="ERROR"} 1
+openstack_barbican_orders{status="PENDING"} 0
+# HELP openstack_barbican_secrets secrets
+# TYPE openstack_barbican_secrets gauge
+openstack_barbican_secrets 2
+# HELP openstack_barbican_up up
+# TYPE openstack_barbican_up gauge
+openstack_barbican_up 1
 # HELP openstack_cinder_agent_state agent_state
 # TYPE openstack_cinder_agent_state counter
 openstack_cinder_agent_state{adminState="enabled",hostname="compute-node-01",region="Region",service="cinder-backup",zone="nova"} 1.0
